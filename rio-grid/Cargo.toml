@@ -13,7 +13,7 @@ readme = "README.md"
 path = "src/lib.rs"
 
 [dependencies]
-rio-backend = { workspace = true }
+rio-backend = { workspace = true, default-features = false, features = ["renderer"] }
 rio-unicode = { workspace = true }
 rustc-hash = { workspace = true }
 smallvec = { workspace = true }

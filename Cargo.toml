@@ -32,7 +32,7 @@ readme = "README.md"
 
 [workspace.dependencies]
 teletypewriter = { path = "teletypewriter", version = "0.6.0" }
-rio-backend = { path = "rio-backend", version = "0.6.0" }
+rio-backend = { path = "rio-backend", version = "0.6.0", default-features = false }
 rio-window = { path = "rio-window", version = "0.6.0", default-features = false }
 rio-grapheme-width = { path = "rio-grapheme-width", version = "0.6.0" }
 sugarloaf = { path = "sugarloaf", version = "0.6.0" }

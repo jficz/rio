@@ -17,11 +17,16 @@ name = "rio"
 path = "src/main.rs"
 
 [dependencies]
-global-hotkey = "0.8.0"
 base64 = { workspace = true }
 log = { workspace = true, features = ["std"] }
-wgpu = { workspace = true }
-rio-backend = { workspace = true }
+# Optional on Linux/macOS: the native Vulkan/Metal sugarloaf backends
+# cover rendering, `--features wgpu` only adds librashader filters.
+# Hard requirement on Windows/wasm32, where the target tables below
+# force the dependency (and rioterm code assumes the wgpu paths exist
+# via the `wgpu_backend` cfg alias).
+wgpu = { workspace = true, optional = true }
+rio-backend = { workspace = true, default-features = false }
+global-hotkey = "0.8.0"
 rio-grid = { workspace = true }
 
 [dev-dependencies]
@@ -86,32 +91,44 @@ windows-sys = { version = "0.60.2", features = [
 # DX12/Vulkan-via-ash backend yet, so without it the binary has no
 # GPU rendering path. Force it on for Windows builds; Linux/macOS
 # builds opt in via `--features wgpu` if they want librashader filters.
+# The base feature set is spelled out (instead of rio-backend defaults)
+# because the plain dependency is declared with default-features = false.
 [target.'cfg(windows)'.dependencies.sugarloaf]
 workspace = true
 features = ["wgpu"]
 [target.'cfg(windows)'.dependencies.rio-backend]
 workspace = true
-features = ["wgpu"]
+default-features = false
+features = ["wgpu", "rio-window", "graphics"]
 [target.'cfg(target_arch = "wasm32")'.dependencies.sugarloaf]
 workspace = true
 features = ["wgpu"]
 [target.'cfg(target_arch = "wasm32")'.dependencies.rio-backend]
 workspace = true
-features = ["wgpu"]
+default-features = false
+features = ["wgpu", "rio-window", "graphics"]
+[target.'cfg(any(target_os = "windows", target_arch = "wasm32"))'.dependencies.wgpu]
+workspace = true
 
 [features]
 default = ["wayland", "x11"]
 audio = ["cpal"]
 x11 = [
     "rio-backend/x11",
+    "rio-backend/renderer",
+    "rio-backend/rio-window",
+    "rio-backend/graphics",
     "rio-window/x11"
 ]
 wayland = [
     "rio-backend/wayland",
+    "rio-backend/renderer",
+    "rio-backend/rio-window",
+    "rio-backend/graphics",
     "rio-window/wayland",
     "rio-window/wayland-dlopen",
 ]
-wgpu = ["sugarloaf/wgpu", "rio-backend/wgpu"]
+wgpu = ["sugarloaf/wgpu", "rio-backend/wgpu", "dep:wgpu"]
 
 # "rio-window/wayland-csd-adwaita-crossfont",
 
