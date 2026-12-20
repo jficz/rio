@@ -25,8 +25,11 @@ log = { workspace = true, features = ["std"] }
 # force the dependency (and rioterm code assumes the wgpu paths exist
 # via the `wgpu_backend` cfg alias).
 wgpu = { workspace = true, optional = true }
+# System-wide hotkeys for the quake window (global-hotkey crate).
+# Off-by-default-able: the crate has no Wayland backend, so on Linux it
+# always drags in its X11 module (x11rb). Wayland-only builds drop it.
+global-hotkey = { version = "0.8.0", optional = true }
 rio-backend = { workspace = true, default-features = false }
-global-hotkey = "0.8.0"
 rio-grid = { workspace = true }
 
 [dev-dependencies]
@@ -111,7 +114,11 @@ features = ["wgpu", "rio-window", "graphics"]
 workspace = true
 
 [features]
-default = ["wayland", "x11"]
+default = ["wayland", "x11", "global-hotkey"]
+# System-wide hotkeys for the quake window. See the dependency comment:
+# drops x11rb from wayland-only builds; pure Wayland has no global
+# hotkey API (bind a compositor key instead).
+global-hotkey = ["dep:global-hotkey"]
 audio = ["cpal"]
 x11 = [
     "rio-backend/x11",

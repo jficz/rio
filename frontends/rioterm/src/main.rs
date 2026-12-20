@@ -9,6 +9,7 @@ mod bindings;
 mod cli;
 mod constants;
 mod context;
+#[cfg(feature = "global-hotkey")]
 mod global_hotkey;
 mod hints;
 mod ime;

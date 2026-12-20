@@ -43,6 +43,7 @@ pub struct Application<'a> {
     router: Router<'a>,
     scheduler: Scheduler,
     app_id: Option<String>,
+    #[cfg(feature = "global-hotkey")]
     global_hotkey: Option<crate::global_hotkey::GlobalHotkeys>,
     /// Frontmost app when the quake window was shown, re-activated
     /// when it hides so focus returns where the user was.
@@ -124,6 +125,7 @@ impl Application<'_> {
             router,
             scheduler,
             app_id,
+            #[cfg(feature = "global-hotkey")]
             global_hotkey: None,
             #[cfg(target_os = "macos")]
             quake_previous_app: None,
@@ -315,13 +317,16 @@ impl Application<'_> {
     /// global hotkey API, the compositor keybinding + a regular
     /// binding cover it there.
     fn setup_quake_hotkey(&mut self) {
-        // Drop any previous manager first: registering a chord the old
-        // manager still holds fails on Windows and X11.
-        self.global_hotkey = None;
-        self.global_hotkey = crate::global_hotkey::setup(
-            self.event_proxy.clone(),
-            &self.config.bindings.keys,
-        );
+        #[cfg(feature = "global-hotkey")]
+        {
+            // Drop any previous manager first: registering a chord the old
+            // manager still holds fails on Windows and X11.
+            self.global_hotkey = None;
+            self.global_hotkey = crate::global_hotkey::setup(
+                self.event_proxy.clone(),
+                &self.config.bindings.keys,
+            );
+        }
     }
 
     /// The monitor the quake window should drop down on: the one
