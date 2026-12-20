@@ -58,17 +58,16 @@
 
         # Create overlay to override `rio` with this flake's default
         overlayAttrs = {inherit (self'.packages) rio;};
-        packages =
-          lib.mapAttrs' (
-            k: v: {
-              name =
-                if builtins.elem k ["rio" "default"]
-                then k
-                else "rio-${k}";
-              value = pkgs.callPackage ./pkgRio.nix {rust-toolchain = v;};
-            }
-          )
-          toolchains;
+        # Toolchain-mapped packages (rio, rio-msrv, rio-stable, rio-nightly),
+        # plus the wayland-only variant (drops x11-dl/x11rb from the tree and
+        # the X runtime libs from the closure).
+        packages = let
+          mkRio = args: pkgs.callPackage ./pkgRio.nix ({rust-toolchain = toolchains.default;} // args);
+        in
+          lib.mapAttrs (_: v: mkRio {rust-toolchain = v;}) toolchains
+          // {
+            rio-wayland = mkRio {withX11 = false;};
+          };
         # Different devshells for different rust versions
         devShells = lib.mapAttrs (_: v: mkDevShell v) toolchains;
       };

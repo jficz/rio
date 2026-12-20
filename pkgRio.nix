@@ -69,6 +69,7 @@ in
     cargoLock.lockFile = ./Cargo.lock;
 
     cargoBuildFlags = "-p rioterm";
+    cargoBuildType = "release"; # Pick up [profile.release] (lto, codegen-units=1) from Cargo.toml
 
     buildInputs = rlinkLibs ++ (lib.optionals stdenv.hostPlatform.isDarwin [darwin.libutil]);
     runtimeDependencies = rlinkLibs;
@@ -118,7 +119,12 @@ in
       longDescription = rioToml.package.extended-description;
       homepage = cargoToml.workspace.package.homepage;
       license = lib.licenses.mit;
-      platforms = lib.platforms.unix;
+      # Wayland-only variant is Linux-only: no other platform has a
+      # Wayland display server to target.
+      platforms =
+        if !withX11
+        then lib.platforms.linux
+        else lib.platforms.unix;
       changelog = "https://github.com/raphamorim/rio/releases/tag/v${cargoToml.workspace.package.version}";
       mainProgram = "rio";
     };
