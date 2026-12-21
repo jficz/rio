@@ -1934,15 +1934,47 @@ impl Screen<'_> {
         }
     }
 
-    pub fn copy_selection(&mut self, ty: ClipboardType, clipboard: &mut Clipboard) {
-        let terminal = self.context_manager.current_mut().terminal.lock();
-        let text = match terminal.selection_to_string().filter(|s| !s.is_empty()) {
-            Some(text) => text,
-            None => return,
-        };
-        drop(terminal);
+    /// The selected text, if the selection has any.
+    pub fn selection_text(&self) -> Option<String> {
+        let terminal = self.context_manager.current().terminal.lock();
+        terminal.selection_to_string().filter(|s| !s.is_empty())
+    }
 
-        clipboard.set(ty, text);
+    pub fn copy_selection(&mut self, ty: ClipboardType, clipboard: &mut Clipboard) {
+        if let Some(text) = self.selection_text() {
+            clipboard.set(ty, text);
+        }
+    }
+
+    /// The selection a left press on the grid leaves when it ends, by
+    /// a mouse release or a finger lifting, is the primary selection,
+    /// the one a middle click pastes, whatever copy-on-select says:
+    /// that option is about the clipboard, which gets the same text
+    /// when it is on. Written once the press ends and not while it
+    /// moves, which would send the display server a copy per motion.
+    /// The text is built once for both, and not at all where neither
+    /// wants it.
+    pub fn copy_selection_on_release(
+        &mut self,
+        clipboard: &mut Clipboard,
+        copy_on_select: bool,
+    ) {
+        let primary = clipboard.has_selection();
+        if !primary && !copy_on_select {
+            return;
+        }
+        let Some(text) = self.selection_text() else {
+            return;
+        };
+        match (copy_on_select, primary) {
+            (true, true) => {
+                clipboard.set(ClipboardType::Clipboard, text.clone());
+                clipboard.set(ClipboardType::Selection, text);
+            }
+            (true, false) => clipboard.set(ClipboardType::Clipboard, text),
+            (false, true) => clipboard.set(ClipboardType::Selection, text),
+            (false, false) => {}
+        }
     }
 
     pub fn copy_last_command_output(&mut self, clipboard: &mut Clipboard) {
@@ -1984,14 +2016,7 @@ impl Screen<'_> {
     }
 
     #[inline]
-    fn start_selection(
-        &mut self,
-        ty: SelectionType,
-        point: Pos,
-        side: Side,
-        clipboard: &mut Clipboard,
-    ) {
-        self.copy_selection(ClipboardType::Selection, clipboard);
+    fn start_selection(&mut self, ty: SelectionType, point: Pos, side: Side) {
         let current = self.context_manager.current_mut();
         let mut terminal = current.terminal.lock();
         let selection = Selection::new(ty, point, side);
@@ -2027,7 +2052,7 @@ impl Screen<'_> {
             _ => {
                 let pos = terminal.vi_mode_cursor.pos;
                 drop(terminal);
-                self.start_selection(ty, pos, side, clipboard)
+                self.start_selection(ty, pos, side)
             }
         }
 
@@ -2495,7 +2520,9 @@ impl Screen<'_> {
     /// Reads mouse.raw_y to compute scroll direction.
     /// Scrolls 1 line per tick.
     pub fn selection_scroll_tick(&mut self) {
-        if self.mouse.left_button_state != rio_window::event::ElementState::Pressed {
+        // The timer outlives the drag by a tick at most; a press that
+        // is not selecting any more, or never was, scrolls nothing.
+        if !self.mouse.is_selecting() {
             return;
         }
 
@@ -2838,7 +2865,7 @@ impl Screen<'_> {
 
     #[cfg(target_os = "macos")]
     pub fn start_window_drag(&mut self, window: &rio_window::window::Window) {
-        self.mouse.left_button_state = ElementState::Released;
+        self.mouse.release_lost(MouseButton::Left);
         let _ = window.drag_window();
     }
 
@@ -3171,7 +3198,7 @@ impl Screen<'_> {
     }
 
     #[inline]
-    pub fn on_left_click(&mut self, point: Pos, clipboard: &mut Clipboard) {
+    pub fn on_left_click(&mut self, point: Pos) {
         let side = self.mouse.square_side;
 
         match self.mouse.click_state {
@@ -3184,27 +3211,17 @@ impl Screen<'_> {
 
                     // Start new empty selection.
                     if self.modifiers.state().control_key() {
-                        self.start_selection(
-                            SelectionType::Block,
-                            point,
-                            side,
-                            clipboard,
-                        );
+                        self.start_selection(SelectionType::Block, point, side);
                     } else {
-                        self.start_selection(
-                            SelectionType::Simple,
-                            point,
-                            side,
-                            clipboard,
-                        );
+                        self.start_selection(SelectionType::Simple, point, side);
                     }
                 }
             }
             ClickState::DoubleClick => {
-                self.start_selection(SelectionType::Semantic, point, side, clipboard);
+                self.start_selection(SelectionType::Semantic, point, side);
             }
             ClickState::TripleClick => {
-                self.start_selection(SelectionType::Lines, point, side, clipboard);
+                self.start_selection(SelectionType::Lines, point, side);
             }
             ClickState::None => (),
         };
@@ -3289,7 +3306,7 @@ impl Screen<'_> {
             // Create a selection for the focused match.
             let start = *focused_match.start();
             let end = *focused_match.end();
-            self.start_selection(SelectionType::Simple, start, Side::Left, clipboard);
+            self.start_selection(SelectionType::Simple, start, Side::Left);
             self.update_selection(end, Side::Right);
             self.copy_selection(ClipboardType::Selection, clipboard);
         }
@@ -3481,7 +3498,10 @@ impl Screen<'_> {
     }
 
     #[inline]
-    pub fn mouse_report(&mut self, button: u8, state: ElementState) {
+    /// Report a press, release or motion to the application; whether
+    /// anything was sent. Nothing is for a pointer in the scrollback,
+    /// nor for a release or a motion under X10.
+    pub fn mouse_report(&mut self, button: u8, state: ElementState) -> bool {
         let terminal = self.ctx().current().terminal.lock();
         let display_offset = terminal.display_offset();
         let mode = terminal.mode();
@@ -3491,7 +3511,7 @@ impl Screen<'_> {
 
         // Assure the mouse pos is not in the scrollback.
         if pos.row < 0 {
-            return;
+            return false;
         }
 
         // X10 reports presses of the left, middle and right buttons only, and
@@ -3501,15 +3521,15 @@ impl Screen<'_> {
         // dropped rather than falling back to local scrolling, since the
         // protocol still owns the wheel while it is active.
         if mode.contains(Mode::MOUSE_REPORT_X10) {
-            if state == ElementState::Pressed && button <= 2 {
-                if mode.contains(Mode::SGR_MOUSE) {
-                    self.sgr_mouse_report(pos, button, state);
-                } else {
-                    self.normal_mouse_report(pos, button);
-                }
+            if state != ElementState::Pressed || button > 2 {
+                return false;
             }
-
-            return;
+            if mode.contains(Mode::SGR_MOUSE) {
+                self.sgr_mouse_report(pos, button, state);
+            } else {
+                self.normal_mouse_report(pos, button);
+            }
+            return true;
         }
 
         // Calculate modifiers value.
@@ -3533,6 +3553,7 @@ impl Screen<'_> {
         } else {
             self.normal_mouse_report(pos, button + mods);
         }
+        true
     }
 
     #[inline]
@@ -3591,7 +3612,7 @@ impl Screen<'_> {
                     self.mark_dirty();
                 }
             }
-            self.mouse.left_button_state = ElementState::Released;
+            self.mouse.focus_lost();
         }
 
         // Which pane, if any, is focused from a program's view is the

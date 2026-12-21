@@ -87,24 +87,21 @@ pub fn on_touch(
     route: &mut Route,
     touch: Touch,
     clipboard: &mut rio_backend::clipboard::Clipboard,
+    copy_on_select: bool,
 ) {
     match touch.phase {
         TouchPhase::Started => {
-            on_touch_start(route, touch, clipboard);
+            on_touch_start(route, touch);
         }
-        TouchPhase::Moved => on_touch_motion(route, touch, clipboard),
+        TouchPhase::Moved => on_touch_motion(route, touch),
         TouchPhase::Ended | TouchPhase::Cancelled => {
-            on_touch_end(route, touch, clipboard)
+            on_touch_end(route, touch, clipboard, copy_on_select)
         }
     }
 }
 
 #[inline]
-fn on_touch_start(
-    route: &mut Route,
-    touch: Touch,
-    _clipboard: &mut rio_backend::clipboard::Clipboard,
-) {
+fn on_touch_start(route: &mut Route, touch: Touch) {
     let touch_purpose = route.window.screen.touch_purpose();
     *touch_purpose = match mem::take(touch_purpose) {
         TouchPurpose::None => TouchPurpose::Tap(touch),
@@ -123,11 +120,7 @@ fn on_touch_start(
 }
 
 #[inline]
-fn on_touch_motion(
-    route: &mut Route,
-    touch: Touch,
-    clipboard: &mut rio_backend::clipboard::Clipboard,
-) {
+fn on_touch_motion(route: &mut Route, touch: Touch) {
     let touch_purpose = route.window.screen.touch_purpose();
     match touch_purpose {
         TouchPurpose::None => (),
@@ -149,6 +142,10 @@ fn on_touch_motion(
 
                 route.window.screen.mouse.x = x;
                 route.window.screen.mouse.y = y;
+                // The selection anchors on the side of the cell the
+                // finger came down on, as a click does.
+                route.window.screen.mouse.square_side =
+                    route.window.screen.side_by_pos(x);
 
                 let now = Instant::now();
                 route.window.screen.mouse.last_click_timestamp = now;
@@ -156,19 +153,28 @@ fn on_touch_motion(
 
                 route.window.screen.mouse.click_state = ClickState::Click;
                 route.window.screen.mouse.left_button_state = ElementState::Pressed;
+                // The touch is a press on the grid: lifting copies the
+                // selection it leaves.
                 route
                     .window
                     .screen
-                    .on_left_click(route.window.screen.mouse_position(0), clipboard);
+                    .mouse
+                    .press_lands(MouseButton::Left, crate::mouse::PressTarget::Grid);
+                // The finger selects what it covers, scrolled back or not.
+                let display_offset = route.window.screen.display_offset();
+                route
+                    .window
+                    .screen
+                    .on_left_click(route.window.screen.mouse_position(display_offset));
 
                 // Apply motion since touch start.
-                on_touch_motion(route, touch, clipboard);
+                on_touch_motion(route, touch);
             } else if delta_y.abs() > MAX_TAP_DISTANCE {
                 log::info!("tap to scroll");
                 // Update gesture state.
                 *touch_purpose = TouchPurpose::Scroll(*start);
                 // Apply motion since touch start.
-                on_touch_motion(route, touch, clipboard);
+                on_touch_motion(route, touch);
             } else {
                 log::info!("tap normal");
             }
@@ -201,6 +207,13 @@ fn on_touch_motion(
             let y = touch.location.y.clamp(0.0, layout.height.into());
             route.window.screen.mouse.x = x;
             route.window.screen.mouse.y = y;
+            // The finger extends the selection the touch started, as
+            // a mouse drag does.
+            let side = route.window.screen.side_by_pos(x);
+            route.window.screen.mouse.square_side = side;
+            let display_offset = route.window.screen.display_offset();
+            let pos = route.window.screen.mouse_position(display_offset);
+            route.window.screen.update_selection(pos, side);
             log::info!("select motion");
         }
         TouchPurpose::Invalid(_) => (),
@@ -212,8 +225,9 @@ fn on_touch_end(
     route: &mut Route,
     touch: Touch,
     clipboard: &mut rio_backend::clipboard::Clipboard,
+    copy_on_select: bool,
 ) {
-    on_touch_motion(route, touch, clipboard);
+    on_touch_motion(route, touch);
 
     let touch_purpose = route.window.screen.touch_purpose();
     match touch_purpose {
@@ -236,10 +250,11 @@ fn on_touch_end(
 
             route.window.screen.mouse.click_state = ClickState::Click;
             route.window.screen.mouse.left_button_state = ElementState::Pressed;
+            let display_offset = route.window.screen.display_offset();
             route
                 .window
                 .screen
-                .on_left_click(route.window.screen.mouse_position(0), clipboard);
+                .on_left_click(route.window.screen.mouse_position(display_offset));
             route.window.screen.mouse.click_state = ClickState::None;
             route.window.screen.mouse.left_button_state = ElementState::Released;
             log::info!("tap end");
@@ -263,6 +278,16 @@ fn on_touch_end(
             *touch_purpose = Default::default();
             route.window.screen.mouse.click_state = ClickState::None;
             route.window.screen.mouse.left_button_state = ElementState::Released;
+            // The touch ends like a mouse release: the selection it
+            // leaves is copied.
+            if route.window.screen.mouse.take_press(MouseButton::Left)
+                == crate::mouse::PressTarget::Grid
+            {
+                route
+                    .window
+                    .screen
+                    .copy_selection_on_release(clipboard, copy_on_select);
+            }
             log::info!("select end");
         }
         // Reset touch state on scroll finish.
