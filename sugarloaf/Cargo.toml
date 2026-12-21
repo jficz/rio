@@ -99,7 +99,14 @@ wyhash = "0.5.0"
 memmap2 = { workspace = true }
 font-kit = "0.14.3"
 walkdir = "2.5.0"
-softbuffer = "0.4.8"
+# Software-renderer fallback. X11 backing is opt-in via the `x11`
+# feature so wayland-only builds skip tiny-xlib/x11rb entirely; kms +
+# wayland stay on unconditionally.
+softbuffer = { version = "0.4.8", default-features = false, features = [
+    "kms",
+    "wayland",
+    "wayland-dlopen",
+] }
 ttf-parser = { version = "0.25.1", default-features = false, features = ["std", "opentype-layout", "apple-layout", "variable-fonts", "glyph-names"] }
 
 [target.'cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))'.dependencies]
@@ -133,6 +140,8 @@ naga = { version = "30.0.0", features = ["wgsl-in"] }
 default = ["scale", "render"]
 scale = ["yazi"]
 render = ["scale", "zeno/eval"]
+# softbuffer's X11/x11-dlopen backends for the CPU-renderer fallback.
+x11 = ["softbuffer/x11", "softbuffer/x11-dlopen"]
 # Pull in `wgpu` + the librashader filter chain. Required on Windows
 # and WASM (no native backend yet); optional on Linux + macOS where
 # the native Vulkan / Metal backends cover everything except the
